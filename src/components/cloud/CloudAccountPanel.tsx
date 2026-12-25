@@ -19,6 +19,7 @@ export default function CloudAccountPanel({ onOpen }: Props) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const [historyId, setHistoryId] = useState<string | null>(null)
@@ -48,16 +49,21 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     if (!neonClient) return
     setBusy(true)
     setError(null)
+    setNotice(null)
     try {
       const result = signUp
         ? await neonClient.auth.signUp.email({ name: name.trim() || email.split('@')[0], email: email.trim(), password })
         : await neonClient.auth.signIn.email({ email: email.trim(), password })
       if (result.error) throw result.error
       await refresh()
-      if (!signUp && !(await getCloudSession())) {
+      const session = await getCloudSession()
+      if (!signUp && !session) {
         throw new Error('Sign-in did not create a session. Check your email and password, then try again.')
       }
       window.dispatchEvent(new Event('c4hero:cloud-auth-changed'))
+      if (signUp && !session) {
+        setNotice('Account created. Check your email for a verification link, then sign in to access cloud storage.')
+      }
       setPassword('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.')
@@ -267,10 +273,11 @@ export default function CloudAccountPanel({ onOpen }: Props) {
             <input aria-label="Password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} minLength={8} required style={fieldStyle} />
             <button type="submit" disabled={busy} style={{ border: 0, borderRadius: 8, padding: '9px 13px', background: 'var(--color-accent)', color: 'white', fontSize: 12, fontWeight: 650, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>{busy ? 'Please wait…' : signUp ? 'Create account' : 'Sign in'}</button>
           </form>
-          <button type="button" onClick={() => { setSignUp(v => !v); setError(null) }} className="text-xs underline" style={{ marginTop: 10, color: 'var(--color-text-muted)' }}>{signUp ? 'Already have an account? Sign in' : 'New to C4Hero Cloud? Create an account'}</button>
+          <button type="button" onClick={() => { setSignUp(v => !v); setError(null); setNotice(null) }} className="text-xs underline" style={{ marginTop: 10, color: 'var(--color-text-muted)' }}>{signUp ? 'Already have an account? Sign in' : 'New to C4Hero Cloud? Create an account'}</button>
         </>
       )}
       {error && <p role="alert" style={{ margin: '10px 0 0', color: 'var(--color-error)', fontSize: 12 }}>{error}</p>}
+      {notice && <p role="status" style={{ margin: '10px 0 0', color: 'var(--color-text-muted)', fontSize: 12 }}>{notice}</p>}
     </section>
   )
 }
