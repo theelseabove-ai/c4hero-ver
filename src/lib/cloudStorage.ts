@@ -157,8 +157,12 @@ export function saveWorkspaceToCloud(workspace: Workspace): Promise<void> {
     const signedIn = await getCloudSession()
     if (!signedIn) return
 
-    const name = workspace.name?.trim() || 'Untitled workspace'
-    const id = getCloudWorkspaceId(name)
+    const workspaceName = workspace.name?.trim() || 'Untitled workspace'
+    const id = getCloudWorkspaceId(workspaceName)
+    // A cloud rename can happen while the canvas is still mounted. Keep the
+    // renamed server-side label when this workspace's next debounced autosave
+    // arrives with the older in-memory name.
+    const name = activeCloudWorkspace?.id === id ? activeCloudWorkspace.name : workspaceName
     const sidecar = extractSidecar(workspace) ?? { version: 1, views: {} }
     const { error } = await neonClient
       .from('c4hero_workspaces')
