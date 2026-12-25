@@ -1,0 +1,313 @@
+import type { StateCreator } from 'zustand'
+import type { Workspace, ElementInView } from '@/types/model'
+import type { WorkspaceState } from '../workspace-types'
+import { validateScope } from '@/lib/scopeValidation'
+import { parseDSL } from '@/lib/dsl'
+import { applySidecar, extractSidecar } from '@/lib/sidecar'
+import { resolveViewLayouts, viewIdentityOf } from '@/lib/layoutIdentity'
+import { checkModelIntegrity } from '@/lib/modelIntegrity'
+import { pushUndoSnapshot } from '../internals'
+import { normalizeWorkspaceShape, allViewsOf, findViewHelper, forEachElementHelper, clearSelectionDraft } from '../workspace-helpers'
+import { getFirstViewKey } from '../workspace-selectors'
+import { hasIncludedFiles } from '@/lib/includeWriteback'
+import { restitchWorkspaceDocument } from '@/lib/workspaceDocument'
+
+
+/** Map element id -> element name for every element in the model tree. */
+function elementNamesById(ws: Workspace): Map<string, string> {
+  const names = new Map<string, string>()
+  forEachElementHelper(ws, (el) => { names.set(el.id, el.name) })
+  return names
+}
+
+/** Carry per-view element layout (x/y/pinned/locked) and view-level locks over
+ *  from the previous workspace onto a freshly parsed one, matched by view
+ *  identity + element id. Positions never round-trip through DSL text — without this every
+ *  code-pane apply would scramble the canvas.
+ *
+ *  Elements written WITHOUT an explicit DSL identifier get a fresh
+ *  parser-generated id on every re-parse, so an unmatched id falls back to
+ *  matching by element name (skipped when the name is ambiguous in that view). */
+function carryOverViewLayout(prev: Workspace, next: Workspace): void {
+  // Use the same lossless persistence boundary for a code-pane reparse as
+  // for a disk reopen. The existing pass below also carries transient canvas
+  // positions and handles identifier-less elements within the current session.
+  const saved = extractSidecar(prev)
+  if (saved) applySidecar(next, saved)
+  // Pair each view with its previous self on identity, not key: deleting or
+  // reordering a same-scope keyless sibling renumbers the key (TEA-345).
+  const nextViews = allViewsOf(next)
+  const prevOf = resolveViewLayouts(nextViews, allViewsOf(prev).map((v) => ({
+    key: v.key,
+    identity: viewIdentityOf(v),
+    elementIds: v.elements.map((el) => el.id),
+    value: v,
+  })))
+  const prevNames = elementNamesById(prev)
+  const nextNames = elementNamesById(next)
+  for (const view of nextViews) {
+    const old = prevOf.get(view)?.value
+    if (!old) continue
+    if (old.locked) view.locked = true
+    const oldById = new Map(old.elements.map((el) => [el.id, el]))
+    const oldByName = new Map<string, ElementInView | null>()
+    for (const el of old.elements) {
+      const name = prevNames.get(el.id)
+      if (name === undefined) continue
+      oldByName.set(name, oldByName.has(name) ? null : el) // null = ambiguous
+    }
+    for (const el of view.elements) {
+      let oldEl = oldById.get(el.id)
+      if (!oldEl) {
+        // applySidecar already restored this exact ID, even if it was absent
+        // from the previous view. A name match cannot supersede that identity.
+        if (next.savedLayout?.[view.key]?.elements?.[el.id]) continue
+        const name = nextNames.get(el.id)
+        const byName = name !== undefined ? oldByName.get(name) : undefined
+        // Only fall back when the old element's id no longer exists in the new
+        // view — otherwise a rename would steal another element's position.
+        if (byName && !view.elements.some((e) => e.id === byName.id)) oldEl = byName
+      }
+      if (!oldEl) continue
+      if (oldEl.x !== undefined) el.x = oldEl.x
+      if (oldEl.y !== undefined) el.y = oldEl.y
+      if (oldEl.pinned) el.pinned = true
+      if (oldEl.locked) el.locked = true
+    }
+  }
+}
+
+/** Workspace lifecycle: load / close / metadata / scope validation, plus
+ *  the active filename used by folder-mode persistence. The workspace
+ *  reference itself lives here as the single source of truth. */
+export type LifecycleSlice = Pick<WorkspaceState,
+  | 'workspace' | 'loadedWorkspaceRef' | 'savedWorkspaceRef' | 'markWorkspaceSaved'
+  | 'loadWorkspace' | 'closeWorkspace' | 'updateWorkspaceMeta'
+  | 'reloadWorkspaceFromDisk'
+  | 'replaceWorkspaceFromDSL'
+  | 'scopeViolations' | 'revalidateScope'
+  | 'activeWorkspaceFilename' | 'setActiveWorkspaceFilename'
+>
+
+export const createLifecycleSlice: StateCreator<
+  WorkspaceState,
+  [['zustand/immer', never]],
+  [],
+  LifecycleSlice
+> = (set, get) => ({
+  workspace: null,
+  loadedWorkspaceRef: null,
+  savedWorkspaceRef: null,
+  scopeViolations: [],
+  activeWorkspaceFilename: null,
+
+  setActiveWorkspaceFilename: (name) => set({ activeWorkspaceFilename: name }),
+
+  markWorkspaceSaved: (written) => {
+    // A write can finish after the workspace it wrote was replaced (another
+    // file opened, a reload from disk). It says nothing about the open one,
+    // which can never get back to that object: only what is open now, or what
+    // undo and redo can return to, counts.
+    const s = get()
+    if (written !== s.workspace && !s.undoStack.includes(written) && !s.redoStack.includes(written)) return
+    set({ savedWorkspaceRef: written })
+  },
+
+  revalidateScope: () => set((s) => {
+    s.scopeViolations = s.workspace ? validateScope(s.workspace) : []
+  }),
+
+  loadWorkspace: (workspace, options) => {
+    // Files and snapshots written before dynamic/deployment views existed
+    // lack those arrays; fill them before anything iterates VIEW_ARRAY_KEYS.
+    normalizeWorkspaceShape(workspace)
+    const firstView = getFirstViewKey(workspace)
+    set({
+      workspace,
+      loadedWorkspaceRef: options?.fromDisk ? workspace : null,
+      // A workspace that was just opened has no unsaved changes, whatever was
+      // open before and whatever that one's last save was.
+      savedWorkspaceRef: workspace,
+      rendererMode: 'diagram',
+      activeViewKey: firstView,
+      viewHistory: [],
+      selectedElementIds: [],
+      selectedRelationshipId: null,
+      selectedGroupId: null,
+      focusElementId: null, // prevent stale scroll-to signal from a previous workspace
+      // Close the assistant/settings so an open panel doesn't reopen off the
+      // previous workspace when the next canvas mounts (App renders on these flags).
+      aiPanelOpen: false,
+      aiSettingsOpen: false,
+      aiPanelFeature: null,
+      pendingDelete: null,  // dismiss any in-flight delete confirmation from a previous workspace
+      pendingZoomConfirm: null,
+      createViewDefaults: null,
+      impactTargetIds: null,
+      importDialogOpen: false,
+      docsDialogOpen: false,
+      diskConflict: null,
+      diskFileMissing: false,
+      undoStack: [],
+      redoStack: [],
+      // Clear view filters so they don't bleed from a previous workspace
+      activeTagFilter: [],
+      activeStatusFilter: [],
+      activeTechFilter: [],
+      activeTeamFilter: [],
+      activePerspective: null,
+      lastClearedHighlightFilters: null,
+      scopeViolations: validateScope(workspace),
+    })
+  },
+
+  reloadWorkspaceFromDisk: (workspace) => {
+    normalizeWorkspaceShape(workspace)
+    set((s) => {
+      const previousActive = s.activeViewKey ? findViewHelper(s.workspace ?? workspace, s.activeViewKey) : undefined
+      const survivingIds = new Set<string>()
+      forEachElementHelper(workspace, (el) => { survivingIds.add(el.id) })
+
+      s.workspace = workspace
+      s.loadedWorkspaceRef = workspace
+      s.savedWorkspaceRef = workspace
+      // Keep the user's place: same key, else the nearest view of the same
+      // type, else the first view — never dump them onto a random diagram.
+      if (s.activeViewKey && findViewHelper(workspace, s.activeViewKey)) {
+        // unchanged
+      } else if (previousActive) {
+        const sameType = allViewsOf(workspace).find((v) => v.type === previousActive.type)
+        s.activeViewKey = sameType?.key ?? getFirstViewKey(workspace)
+      } else {
+        s.activeViewKey = getFirstViewKey(workspace)
+      }
+      s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(workspace, k))
+      s.selectedElementIds = s.selectedElementIds.filter((id) => survivingIds.has(id))
+      s.selectedRelationshipId = null
+      s.selectedGroupId = null
+      s.focusElementId = null
+      s.pendingDelete = null
+      s.pendingZoomConfirm = null
+      s.impactTargetIds = null
+      s.undoStack = []
+      s.redoStack = []
+      s.diskConflict = null
+      s.diskFileMissing = false
+      s.scopeViolations = validateScope(workspace)
+    })
+  },
+
+  closeWorkspace: () =>
+    set({
+      workspace: null,
+      loadedWorkspaceRef: null,
+      savedWorkspaceRef: null,
+      rendererMode: 'diagram',
+      activeWorkspaceFilename: null,
+      activeViewKey: null,
+      viewHistory: [],
+      selectedElementIds: [],
+      selectedRelationshipId: null,
+      selectedGroupId: null,
+      focusElementId: null,
+      aiPanelOpen: false,
+      aiSettingsOpen: false,
+      aiPanelFeature: null,
+      pendingDelete: null, // dismiss any in-flight delete confirmation dialog
+      pendingZoomConfirm: null,
+      createViewDefaults: null,
+      impactTargetIds: null,
+      diskConflict: null,
+      diskFileMissing: false,
+      undoStack: [],
+      redoStack: [],
+      activePerspective: null,
+      lastClearedHighlightFilters: null,
+      scopeViolations: [],
+    }),
+
+  replaceWorkspaceFromDSL: (text) => {
+    if (!get().workspace) return { ok: false, errors: [{ message: 'No workspace open', line: 1, column: 1 }] }
+
+    // Strict gate: parsing is lenient (returns a partial model alongside
+    // errors), but a half-parsed model must never replace real work. The
+    // try/catch is the backstop for anything the parser throws outright
+    // (e.g. pathological nesting) — a throw must degrade to a reported
+    // error, never escape into the caller's timer callback.
+    let parsed: Workspace
+    let errors: ReturnType<WorkspaceState['replaceWorkspaceFromDSL']>['errors']
+    let warnings: ReturnType<WorkspaceState['replaceWorkspaceFromDSL']>['errors'] = []
+    try {
+      const currentWs = get().workspace!
+      // A multi-file workspace: the pane shows the root file, so re-stitch
+      // the included texts captured at load before parsing (TEA-325).
+      ;({ workspace: parsed, errors, warnings } = hasIncludedFiles(currentWs)
+        ? restitchWorkspaceDocument(text, currentWs, currentWs.name)
+        : parseDSL(text))
+    } catch (err) {
+      return {
+        ok: false,
+        errors: [{ message: err instanceof Error ? err.message : 'Parse failed', line: 1, column: 1 }],
+      }
+    }
+    if (errors.length > 0) return { ok: false, errors }
+
+    normalizeWorkspaceShape(parsed)
+
+    // The parser also accepts many half-typed documents (an unclosed
+    // `workspace {`, even free text) as an error-free EMPTY model. Applying
+    // that mid-keystroke would wipe the canvas — and autosave would write it
+    // to disk. Refuse to empty a non-empty model from the code pane.
+    const parsedEmpty = parsed.model.people.length === 0
+      && parsed.model.softwareSystems.length === 0
+      && parsed.model.deploymentEnvironments.length === 0
+    const current = get().workspace!
+    const currentNonEmpty = current.model.people.length > 0
+      || current.model.softwareSystems.length > 0
+      || current.model.deploymentEnvironments.length > 0
+    if (parsedEmpty && currentNonEmpty) {
+      return {
+        ok: false,
+        errors: [{
+          message: 'This text parses to an empty model — not applied. Keep typing; the canvas updates once the model has elements again.',
+          line: 1,
+          column: 1,
+        }],
+      }
+    }
+    const violations = checkModelIntegrity(parsed)
+    if (violations.length > 0) {
+      return {
+        ok: false,
+        errors: violations.map((v) => ({ message: `Integrity: ${v.message}`, line: 1, column: 1 })),
+      }
+    }
+
+    set((s) => {
+      if (!s.workspace) return
+      carryOverViewLayout(s.workspace, parsed)
+      pushUndoSnapshot(s)
+      s.workspace = parsed
+      // Same fixups as undo(): the text edit may have deleted the active view,
+      // history entries, or the selected element.
+      const activeStillExists = s.activeViewKey ? !!findViewHelper(parsed, s.activeViewKey) : false
+      s.activeViewKey = activeStillExists ? s.activeViewKey : getFirstViewKey(parsed)
+      s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(parsed, k))
+      clearSelectionDraft(s)
+      s.scopeViolations = validateScope(parsed)
+    })
+    return { ok: true, errors: [], warnings }
+  },
+
+  updateWorkspaceMeta: (patch) => set((s) => {
+    if (!s.workspace) return
+    const ws = s.workspace
+    const willChange =
+      (patch.name !== undefined && ws.name !== patch.name) ||
+      (patch.description !== undefined && ws.description !== patch.description)
+    if (!willChange) return
+    pushUndoSnapshot(s)
+    if (patch.name !== undefined) ws.name = patch.name
+    if (patch.description !== undefined) ws.description = patch.description
+  }),
+})

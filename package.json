@@ -1,0 +1,102 @@
+{
+  "name": "c4hero",
+  "version": "0.11.0",
+  "private": true,
+  "description": "Local-first visual architecture modelling for the C4 model. Edit visually, save as Structurizr DSL — your architecture lives in your repo.",
+  "license": "Apache-2.0",
+  "homepage": "https://app.c4hero.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/c4hero/c4hero.git"
+  },
+  "bugs": {
+    "url": "https://github.com/c4hero/c4hero/issues"
+  },
+  "keywords": [
+    "c4",
+    "c4-model",
+    "architecture",
+    "structurizr",
+    "diagram",
+    "visual-editor",
+    "local-first"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "lint": "eslint .",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:preview": "playwright test --config playwright.preview.config.ts",
+    "test:conformance": "vitest run src/lib/dsl/structurizr-conformance.test.ts",
+    "audit": "node scripts/audit-allowlist.mjs",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@dagrejs/dagre": "3.1.5",
+    "@lezer/highlight": "^1.2.5",
+    "@sentry/react": "^11.27.0",
+    "@xyflow/react": "^13.1.0",
+    "codemirror": "^6.0.2",
+    "html-to-image": "^1.11.13",
+    "immer": "^11.2.14",
+    "lucide-react": "^1.90.0",
+    "nanoid": "6.0.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "simple-icons": "^16.40.0",
+    "web-vitals": "^6.2.2",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "17.15.0",
+    "jsdom": "^31.3.0",
+    "tailwindcss": "^4.2.2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vite": "^8.4.5",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.0.3"
+  },
+  "overrides": {
+    "@rollup/plugin-terser": "^1.0.0",
+    "postcss": "^8.5.18",
+    "serialize-javascript": "^7.0.5",
+    "undici": "^7.30.0",
+    "react-router": "8.5.3",
+    "workbox-build": {
+      "glob": "^14.0.2"
+    }
+  }
+}
