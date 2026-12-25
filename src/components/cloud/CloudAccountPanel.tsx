@@ -117,8 +117,10 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     setBusy(true)
     setError(null)
     try {
-      await duplicateCloudWorkspace(item.id)
+      const copy = await duplicateCloudWorkspace(item.id)
       await refresh()
+      // Open the new copy immediately so the user can continue editing it.
+      onOpen(copy)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not duplicate workspace.')
     } finally {
