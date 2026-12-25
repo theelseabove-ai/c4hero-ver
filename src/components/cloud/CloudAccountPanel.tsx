@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { neonClient, getCloudSession, listCloudWorkspaces, saveWorkspaceToCloud, setActiveCloudWorkspace, renameCloudWorkspace, deleteCloudWorkspace, listCloudWorkspaceVersions, restoreCloudWorkspaceVersion, type CloudWorkspaceSummary, type CloudWorkspaceVersion } from '@/lib/cloudStorage'
+import { neonClient, getCloudSession, listCloudWorkspaces, saveWorkspaceToCloud, setActiveCloudWorkspace, renameCloudWorkspace, deleteCloudWorkspace, duplicateCloudWorkspace, listCloudWorkspaceVersions, restoreCloudWorkspaceVersion, type CloudWorkspaceSummary, type CloudWorkspaceVersion } from '@/lib/cloudStorage'
 import { createBlankWorkspace } from '@/lib/templates'
 import { useWorkspaceStore } from '@/store/workspace'
 
@@ -112,6 +112,20 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     }
   }
 
+  async function duplicateWorkspace(item: CloudWorkspaceSummary) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await duplicateCloudWorkspace(item.id)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not duplicate workspace.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function removeWorkspace(item: CloudWorkspaceSummary) {
     if (busy || !window.confirm(`Delete “${item.name}” from C4Hero Cloud? This cannot be undone.`)) return
     setBusy(true)
@@ -218,6 +232,7 @@ export default function CloudAccountPanel({ onOpen }: Props) {
                     <>
                       <button type="button" disabled={busy} onClick={() => onOpen(item)} className="text-xs underline" style={{ color: 'var(--color-accent)' }}>Open</button>
                       <button type="button" disabled={busy} onClick={() => void toggleHistory(item)} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>{historyId === item.id ? 'Hide history' : 'History'}</button>
+                      <button type="button" disabled={busy} onClick={() => void duplicateWorkspace(item)} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Duplicate</button>
                       <button type="button" disabled={busy} onClick={() => beginRename(item)} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Rename</button>
                       <button type="button" disabled={busy} onClick={() => void removeWorkspace(item)} className="text-xs underline" style={{ color: 'var(--color-error)' }}>Delete</button>
                     </>
