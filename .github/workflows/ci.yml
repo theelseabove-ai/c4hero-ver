@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm install
       - run: npm run lint
       - run: npm run typecheck
 
@@ -50,7 +50,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm install
       - run: npm run test:coverage
       - name: Upload coverage report
         if: always()
@@ -81,7 +81,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: npm ci
+      - run: npm install
       # Cached by version so a GitHub-releases hiccup can't fail the build.
       - name: Cache Structurizr CLI
         id: structurizr-cache
@@ -113,7 +113,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm install
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       # The preview suite needs the production build served by vite preview;
@@ -136,7 +136,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm install
       - run: npm run build
 
   security:
@@ -147,7 +147,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm install
       - run: npm run audit
 
   secret-scan:
