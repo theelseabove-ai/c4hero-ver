@@ -34,6 +34,13 @@ export interface CloudWorkspaceRecord extends CloudWorkspaceSummary {
   sidecar: Record<string, unknown> | null
 }
 
+export interface CloudWorkspaceVersion {
+  id: number
+  workspace_id: string
+  name: string
+  created_at: string
+}
+
 let activeCloudWorkspace: { id: string; name: string } | null = null
 
 function storageKey(name: string): string {
@@ -81,6 +88,37 @@ export async function getCloudWorkspace(id: string): Promise<CloudWorkspaceRecor
     .single()
   if (error) throw error
   return data as CloudWorkspaceRecord
+}
+
+export async function listCloudWorkspaceVersions(workspaceId: string): Promise<CloudWorkspaceVersion[]> {
+  if (!neonClient) throw new Error('Cloud storage is not configured.')
+  const { error, data } = await neonClient
+    .from('c4hero_workspace_versions')
+    .select('id,workspace_id,name,created_at')
+    .eq('workspace_id', workspaceId)
+    .order('created_at', { ascending: false })
+    .limit(20)
+  if (error) throw error
+  return (data ?? []) as CloudWorkspaceVersion[]
+}
+
+export async function restoreCloudWorkspaceVersion(versionId: number, workspaceId: string): Promise<CloudWorkspaceRecord> {
+  if (!neonClient) throw new Error('Cloud storage is not configured.')
+  const signedIn = await getCloudSession()
+  if (!signedIn) throw new Error('Your cloud session expired. Sign in again.')
+  const { data: version, error: readError } = await neonClient
+    .from('c4hero_workspace_versions')
+    .select('workspace_id,name,dsl,sidecar')
+    .eq('id', versionId)
+    .eq('workspace_id', workspaceId)
+    .single()
+  if (readError) throw readError
+  const { error: updateError } = await neonClient
+    .from('c4hero_workspaces')
+    .update({ name: version.name, dsl: version.dsl, sidecar: version.sidecar })
+    .eq('id', workspaceId)
+  if (updateError) throw updateError
+  return getCloudWorkspace(workspaceId)
 }
 
 export async function renameCloudWorkspace(id: string, name: string): Promise<void> {
