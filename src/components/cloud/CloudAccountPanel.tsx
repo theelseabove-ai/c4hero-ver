@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { neonClient, getCloudSession, listCloudWorkspaces, saveWorkspaceToCloud, setActiveCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
+import { neonClient, getCloudSession, listCloudWorkspaces, saveWorkspaceToCloud, setActiveCloudWorkspace, renameCloudWorkspace, deleteCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
 import { createBlankWorkspace } from '@/lib/templates'
 import { useWorkspaceStore } from '@/store/workspace'
 
@@ -19,6 +19,8 @@ export default function CloudAccountPanel({ onOpen }: Props) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
 
   const refresh = useCallback(async () => {
     if (!neonClient) { setLoading(false); return }
@@ -86,6 +88,43 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     }
   }
 
+  function beginRename(item: CloudWorkspaceSummary) {
+    setEditingId(item.id)
+    setEditingName(item.name)
+    setError(null)
+  }
+
+  async function saveRename(id: string) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await renameCloudWorkspace(id, editingName)
+      setEditingId(null)
+      setEditingName('')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rename workspace.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeWorkspace(item: CloudWorkspaceSummary) {
+    if (busy || !window.confirm(`Delete “${item.name}” from C4Hero Cloud? This cannot be undone.`)) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteCloudWorkspace(item.id)
+      if (editingId === item.id) setEditingId(null)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete workspace.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function signOut() {
     if (!neonClient) return
     setBusy(true)
@@ -124,12 +163,32 @@ export default function CloudAccountPanel({ onOpen }: Props) {
             </div>
           </div>
           {items.length ? (
-            <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+            <div style={{ display: 'grid', gap: 7, marginTop: 8 }}>
               {items.map(item => (
-                <button key={item.id} type="button" onClick={() => onOpen(item)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, width: '100%', padding: '9px 11px', borderRadius: 9, border: '1px solid var(--color-border)', textAlign: 'left', background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)', cursor: 'pointer' }}>
-                  <span style={{ fontSize: 13, fontWeight: 550 }}>{item.name}</span>
-                  <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{new Date(item.updated_at).toLocaleDateString()}</span>
-                </button>
+                <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 11px', borderRadius: 9, border: '1px solid var(--color-border)', background: 'var(--color-bg-primary)' }}>
+                  <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+                    {editingId === item.id ? (
+                      <input aria-label={`Rename ${item.name}`} autoFocus value={editingName} onChange={e => setEditingName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void saveRename(item.id); if (e.key === 'Escape') setEditingId(null) }} maxLength={120} style={fieldStyle} />
+                    ) : (
+                      <>
+                        <div style={{ fontSize: 13, fontWeight: 550, overflowWrap: 'anywhere' }}>{item.name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 2 }}>Updated {new Date(item.updated_at).toLocaleString()}</div>
+                      </>
+                    )}
+                  </div>
+                  {editingId === item.id ? (
+                    <>
+                      <button type="button" disabled={busy || !editingName.trim()} onClick={() => void saveRename(item.id)} className="text-xs underline" style={{ color: 'var(--color-accent)' }}>Save</button>
+                      <button type="button" disabled={busy} onClick={() => { setEditingId(null); setEditingName('') }} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Cancel</button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" disabled={busy} onClick={() => onOpen(item)} className="text-xs underline" style={{ color: 'var(--color-accent)' }}>Open</button>
+                      <button type="button" disabled={busy} onClick={() => beginRename(item)} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Rename</button>
+                      <button type="button" disabled={busy} onClick={() => void removeWorkspace(item)} className="text-xs underline" style={{ color: 'var(--color-error)' }}>Delete</button>
+                    </>
+                  )}
+                </div>
               ))}
             </div>
           ) : (
