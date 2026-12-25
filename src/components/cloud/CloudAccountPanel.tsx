@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { neonClient, listCloudWorkspaces, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
 
 interface Props {
@@ -121,7 +121,7 @@ export default function CloudAccountPanel({ onOpen }: Props) {
   )
 }
 
-const fieldStyle: React.CSSProperties = {
+const fieldStyle: CSSProperties = {
   width: '100%',
   minWidth: 0,
   boxSizing: 'border-box',
