@@ -3,10 +3,25 @@ import type { Workspace } from '@/types/model'
 import { serializeDSL } from '@/lib/dsl'
 import { extractSidecar } from '@/lib/sidecar'
 
+const authUrl = import.meta.env.VITE_NEON_AUTH_URL as string | undefined
+const dataApiUrl = import.meta.env.VITE_NEON_DATA_API_URL as string | undefined
 const databaseUrl = import.meta.env.VITE_NEON_DATABASE_URL as string | undefined
 
-/** Neon Auth + Data API client. The URL is public; row access is enforced by PostgreSQL RLS. */
-export const neonClient = databaseUrl ? createClient(databaseUrl) : null
+/**
+ * Neon Auth + Data API client. All browser-visible URLs are public endpoints;
+ * PostgreSQL row access is enforced by the authenticated JWT and RLS policies.
+ *
+ * Prefer explicit endpoint URLs in hosted builds. The database URL fallback
+ * keeps local development compatible with Neon's URL-derivation shorthand.
+ */
+export const neonClient = authUrl && dataApiUrl
+  ? createClient({
+      auth: { url: authUrl },
+      dataApi: { url: dataApiUrl },
+    })
+  : databaseUrl
+    ? createClient(databaseUrl)
+    : null
 
 export interface CloudWorkspaceSummary {
   id: string
