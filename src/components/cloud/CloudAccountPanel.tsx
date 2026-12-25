@@ -1,0 +1,134 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { neonClient, listCloudWorkspaces, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
+
+interface Props {
+  onOpen: (workspace: CloudWorkspaceSummary) => void
+}
+
+export default function CloudAccountPanel({ onOpen }: Props) {
+  const [user, setUser] = useState<{ email?: string; name?: string } | null>(null)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
+  const [signUp, setSignUp] = useState(false)
+  const [items, setItems] = useState<CloudWorkspaceSummary[]>([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    if (!neonClient) { setLoading(false); return }
+    setLoading(true)
+    try {
+      const { data } = await neonClient.auth.getSession()
+      const current = data?.session && data?.user ? data.user : null
+      setUser(current ? { email: current.email, name: current.name } : null)
+      if (current) setItems(await listCloudWorkspaces())
+      else setItems([])
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not connect to cloud storage.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!neonClient) return
+    setBusy(true)
+    setError(null)
+    try {
+      if (signUp) {
+        await neonClient.auth.signUp.email({ name: name.trim() || email.split('@')[0], email: email.trim(), password })
+      } else {
+        await neonClient.auth.signIn.email({ email: email.trim(), password })
+      }
+      await refresh()
+      window.dispatchEvent(new Event('c4hero:cloud-auth-changed'))
+      setPassword('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function signOut() {
+    if (!neonClient) return
+    setBusy(true)
+    try {
+      await neonClient.auth.signOut()
+      setUser(null)
+      setItems([])
+      window.dispatchEvent(new Event('c4hero:cloud-auth-changed'))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not sign out.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!neonClient) return null
+
+  return (
+    <section aria-label="C4Hero cloud storage" style={{ width: 'min(100%, 760px)', margin: '0 auto 22px', padding: '16px 18px', border: '1px solid var(--color-border)', borderRadius: 14, background: 'var(--color-bg-secondary, var(--color-bg-primary))' }}>
+      {loading ? (
+        <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 13 }}>Connecting to C4Hero Cloud…</p>
+      ) : user ? (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontWeight: 650, fontSize: 14 }}>C4Hero Cloud</div>
+              <div style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>{user.email} · Private account storage</div>
+            </div>
+            <button type="button" onClick={signOut} disabled={busy} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Sign out</button>
+          </div>
+          <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <strong style={{ fontSize: 13 }}>Your cloud workspaces</strong>
+            <button type="button" onClick={() => void refresh()} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Refresh</button>
+          </div>
+          {items.length ? (
+            <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+              {items.map(item => (
+                <button key={item.id} type="button" onClick={() => onOpen(item)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, width: '100%', padding: '9px 11px', borderRadius: 9, border: '1px solid var(--color-border)', textAlign: 'left', background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)', cursor: 'pointer' }}>
+                  <span style={{ fontSize: 13, fontWeight: 550 }}>{item.name}</span>
+                  <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{new Date(item.updated_at).toLocaleDateString()}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p style={{ margin: '8px 0 0', color: 'var(--color-text-muted)', fontSize: 12 }}>No cloud workspaces yet. Open or create a diagram and it will be saved here automatically.</p>
+          )}
+        </>
+      ) : (
+        <>
+          <div style={{ fontWeight: 650, fontSize: 14 }}>Save your diagrams to C4Hero Cloud</div>
+          <p style={{ margin: '4px 0 12px', color: 'var(--color-text-muted)', fontSize: 12 }}>Sign in to keep private diagrams in sync across your devices.</p>
+          <form onSubmit={submit} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
+            {signUp && <input aria-label="Name" autoComplete="name" placeholder="Your name" value={name} onChange={e => setName(e.target.value)} required style={fieldStyle} />}
+            <input aria-label="Email" type="email" autoComplete="email" placeholder="Email address" value={email} onChange={e => setEmail(e.target.value)} required style={fieldStyle} />
+            <input aria-label="Password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} minLength={8} required style={fieldStyle} />
+            <button type="submit" disabled={busy} style={{ border: 0, borderRadius: 8, padding: '9px 13px', background: 'var(--color-accent)', color: 'white', fontSize: 12, fontWeight: 650, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>{busy ? 'Please wait…' : signUp ? 'Create account' : 'Sign in'}</button>
+          </form>
+          <button type="button" onClick={() => { setSignUp(v => !v); setError(null) }} className="text-xs underline" style={{ marginTop: 10, color: 'var(--color-text-muted)' }}>{signUp ? 'Already have an account? Sign in' : 'New to C4Hero Cloud? Create an account'}</button>
+        </>
+      )}
+      {error && <p role="alert" style={{ margin: '10px 0 0', color: 'var(--color-error)', fontSize: 12 }}>{error}</p>}
+    </section>
+  )
+}
+
+const fieldStyle: React.CSSProperties = {
+  width: '100%',
+  minWidth: 0,
+  boxSizing: 'border-box',
+  border: '1px solid var(--color-border)',
+  borderRadius: 8,
+  padding: '9px 10px',
+  background: 'var(--color-bg-primary)',
+  color: 'var(--color-text-primary)',
+  fontSize: 12,
+}
