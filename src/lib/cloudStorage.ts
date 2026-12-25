@@ -83,6 +83,32 @@ export async function getCloudWorkspace(id: string): Promise<CloudWorkspaceRecor
   return data as CloudWorkspaceRecord
 }
 
+export async function renameCloudWorkspace(id: string, name: string): Promise<void> {
+  if (!neonClient) throw new Error('Cloud storage is not configured.')
+  const signedIn = await getCloudSession()
+  if (!signedIn) throw new Error('Your cloud session expired. Sign in again.')
+  const cleanName = name.trim()
+  if (!cleanName) throw new Error('Workspace name cannot be empty.')
+  const { error } = await neonClient
+    .from('c4hero_workspaces')
+    .update({ name: cleanName })
+    .eq('id', id)
+  if (error) throw error
+  if (activeCloudWorkspace?.id === id) setActiveCloudWorkspace(id, cleanName)
+}
+
+export async function deleteCloudWorkspace(id: string): Promise<void> {
+  if (!neonClient) throw new Error('Cloud storage is not configured.')
+  const signedIn = await getCloudSession()
+  if (!signedIn) throw new Error('Your cloud session expired. Sign in again.')
+  const { error } = await neonClient
+    .from('c4hero_workspaces')
+    .delete()
+    .eq('id', id)
+  if (error) throw error
+  if (activeCloudWorkspace?.id === id) activeCloudWorkspace = null
+}
+
 // Serialize cloud writes so a slower earlier request can never overwrite a
 // newer edit when multiple autosaves overlap.
 let cloudSaveQueue: Promise<void> = Promise.resolve()
