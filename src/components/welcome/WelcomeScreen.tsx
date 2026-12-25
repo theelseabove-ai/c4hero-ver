@@ -33,6 +33,8 @@ import {
 } from './WelcomeDialogs'
 import { hasExampleLink, parseExampleLink, resolveExampleView, isUntouchedExample, fitZoomWhenReady, type ExampleLink } from './exampleLink'
 import type { FolderWorkspace } from './WelcomeLeaves'
+import CloudAccountPanel from '@/components/cloud/CloudAccountPanel'
+import { getCloudWorkspace, setActiveCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
 import StartupView from './StartupView'
 import CollectionView from './CollectionView'
 
@@ -584,6 +586,24 @@ export default function WelcomeScreen({ initialView }: { initialView?: 'startup'
       className="welcome-page"
     >
       <div className="welcome-stage">
+        <CloudAccountPanel onOpen={(summary: CloudWorkspaceSummary) => {
+          void (async () => {
+            try {
+              const record = await getCloudWorkspace(summary.id)
+              setActiveCloudWorkspace(record.id, record.name)
+              const { workspace } = parseWorkspaceDocument({
+                content: record.dsl,
+                fallbackName: record.name,
+                sidecarJson: JSON.stringify(record.sidecar ?? {}),
+              })
+              loadWorkspace(workspace)
+              useWorkspaceStore.getState().setActiveWorkspaceFilename(null)
+              navigate(`/collection/cloud/${slugifyName(record.name) || 'workspace'}`)
+            } catch (error) {
+              setErrorMsg(error instanceof Error ? error.message : 'Could not open cloud workspace.')
+            }
+          })()
+        }} />
         {/* Error banner */}
         {errorMsg && (
           <div
