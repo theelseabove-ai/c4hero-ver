@@ -121,6 +121,27 @@ export async function restoreCloudWorkspaceVersion(versionId: number, workspaceI
   return getCloudWorkspace(workspaceId)
 }
 
+export async function duplicateCloudWorkspace(id: string): Promise<CloudWorkspaceSummary> {
+  if (!neonClient) throw new Error('Cloud storage is not configured.')
+  const signedIn = await getCloudSession()
+  if (!signedIn) throw new Error('Your cloud session expired. Sign in again.')
+  const source = await getCloudWorkspace(id)
+  const copyName = `${source.name.trim() || 'Untitled workspace'} (copy)`
+  const copyId = crypto.randomUUID()
+  const { data, error } = await neonClient
+    .from('c4hero_workspaces')
+    .insert({
+      id: copyId,
+      name: copyName,
+      dsl: source.dsl,
+      sidecar: source.sidecar ?? {},
+    })
+    .select('id,name,updated_at')
+    .single()
+  if (error) throw error
+  return data as CloudWorkspaceSummary
+}
+
 export async function renameCloudWorkspace(id: string, name: string): Promise<void> {
   if (!neonClient) throw new Error('Cloud storage is not configured.')
   const signedIn = await getCloudSession()
