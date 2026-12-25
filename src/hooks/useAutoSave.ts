@@ -3,6 +3,7 @@ import { useWorkspaceStore } from '@/store/workspace'
 import { saveToLocalStorage } from '@/lib/fileIO'
 import { isWorkspaceLinked, writeLinkedWorkspace } from '@/lib/workspaceSave'
 import { createLogger } from '@/lib/logger'
+import { saveWorkspaceToCloud } from '@/lib/cloudStorage'
 
 const log = createLogger('useAutoSave')
 
@@ -20,6 +21,29 @@ export function useAutoSave() {
   const workspace = useWorkspaceStore((s) => s.workspace)
   const timer = useRef<ReturnType<typeof setTimeout>>(null)
   const idleHandle = useRef<number>(0)
+
+  // Cloud persistence is independent of local file handles: signed-in users
+  // get a private cloud copy even when they work without a local folder.
+  useEffect(() => {
+    if (!workspace) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const scheduleCloudSave = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        const current = useWorkspaceStore.getState().workspace
+        if (!current) return
+        void saveWorkspaceToCloud(current).catch((error) => {
+          log.warn('Cloud auto-save failed', error)
+        })
+      }, 1200)
+    }
+    scheduleCloudSave()
+    window.addEventListener('c4hero:cloud-auth-changed', scheduleCloudSave)
+    return () => {
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('c4hero:cloud-auth-changed', scheduleCloudSave)
+    }
+  }, [workspace])
 
   useEffect(() => {
     if (!workspace) return
