@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { neonClient, listCloudWorkspaces, setActiveCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
+import { neonClient, getCloudSession, listCloudWorkspaces, saveWorkspaceToCloud, setActiveCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
 import { createBlankWorkspace } from '@/lib/templates'
 import { useWorkspaceStore } from '@/store/workspace'
 
@@ -45,12 +45,14 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     setBusy(true)
     setError(null)
     try {
-      if (signUp) {
-        await neonClient.auth.signUp.email({ name: name.trim() || email.split('@')[0], email: email.trim(), password })
-      } else {
-        await neonClient.auth.signIn.email({ email: email.trim(), password })
-      }
+      const result = signUp
+        ? await neonClient.auth.signUp.email({ name: name.trim() || email.split('@')[0], email: email.trim(), password })
+        : await neonClient.auth.signIn.email({ email: email.trim(), password })
+      if (result.error) throw result.error
       await refresh()
+      if (!signUp && !(await getCloudSession())) {
+        throw new Error('Sign-in did not create a session. Check your email and password, then try again.')
+      }
       window.dispatchEvent(new Event('c4hero:cloud-auth-changed'))
       setPassword('')
     } catch (err) {
@@ -60,16 +62,28 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     }
   }
 
-  function createCloudWorkspace() {
-    const workspace = createBlankWorkspace()
-    workspace.name = 'Untitled workspace'
-    const id = crypto.randomUUID()
-    setActiveCloudWorkspace(id, workspace.name)
-    const store = useWorkspaceStore.getState()
-    store.loadWorkspace(workspace)
-    store.setActiveWorkspaceFilename(null)
-    const slug = workspace.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'workspace'
-    navigate(`/collection/cloud/${slug}`)
+  async function createCloudWorkspace() {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      if (!(await getCloudSession())) throw new Error('Your cloud session expired. Sign in again to create a workspace.')
+      const workspace = createBlankWorkspace()
+      workspace.name = 'Untitled workspace'
+      const id = crypto.randomUUID()
+      setActiveCloudWorkspace(id, workspace.name)
+      await saveWorkspaceToCloud(workspace)
+      const store = useWorkspaceStore.getState()
+      store.loadWorkspace(workspace)
+      store.setActiveWorkspaceFilename(null)
+      await refresh()
+      const slug = workspace.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'workspace'
+      navigate(`/collection/cloud/${slug}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create a cloud workspace.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function signOut() {
