@@ -83,23 +83,31 @@ export async function getCloudWorkspace(id: string): Promise<CloudWorkspaceRecor
   return data as CloudWorkspaceRecord
 }
 
-export async function saveWorkspaceToCloud(workspace: Workspace): Promise<void> {
-  if (!neonClient) return
-  const signedIn = await getCloudSession()
-  if (!signedIn) return
+// Serialize cloud writes so a slower earlier request can never overwrite a
+// newer edit when multiple autosaves overlap.
+let cloudSaveQueue: Promise<void> = Promise.resolve()
 
-  const name = workspace.name?.trim() || 'Untitled workspace'
-  const id = getCloudWorkspaceId(name)
-  const sidecar = extractSidecar(workspace) ?? { version: 1, views: {} }
-  const { error } = await neonClient
-    .from('c4hero_workspaces')
-    .upsert({
-      id,
-      name,
-      dsl: serializeDSL(workspace),
-      sidecar,
-    }, { onConflict: 'id' })
-  if (error) throw error
+export function saveWorkspaceToCloud(workspace: Workspace): Promise<void> {
+  const saveOperation = cloudSaveQueue.catch(() => undefined).then(async () => {
+    if (!neonClient) return
+    const signedIn = await getCloudSession()
+    if (!signedIn) return
+
+    const name = workspace.name?.trim() || 'Untitled workspace'
+    const id = getCloudWorkspaceId(name)
+    const sidecar = extractSidecar(workspace) ?? { version: 1, views: {} }
+    const { error } = await neonClient
+      .from('c4hero_workspaces')
+      .upsert({
+        id,
+        name,
+        dsl: serializeDSL(workspace),
+        sidecar,
+      }, { onConflict: 'id' })
+    if (error) throw error
+  })
+  cloudSaveQueue = saveOperation
+  return saveOperation
 }
 
 export function notifyCloudAuthChanged(): void {
