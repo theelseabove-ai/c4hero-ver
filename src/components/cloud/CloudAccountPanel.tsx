@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { neonClient, getCloudSession, listCloudWorkspaces, saveWorkspaceToCloud, setActiveCloudWorkspace, renameCloudWorkspace, deleteCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
+import { neonClient, getCloudSession, listCloudWorkspaces, saveWorkspaceToCloud, setActiveCloudWorkspace, renameCloudWorkspace, deleteCloudWorkspace, listCloudWorkspaceVersions, restoreCloudWorkspaceVersion, type CloudWorkspaceSummary, type CloudWorkspaceVersion } from '@/lib/cloudStorage'
 import { createBlankWorkspace } from '@/lib/templates'
 import { useWorkspaceStore } from '@/store/workspace'
 
@@ -21,6 +21,8 @@ export default function CloudAccountPanel({ onOpen }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
+  const [historyId, setHistoryId] = useState<string | null>(null)
+  const [versions, setVersions] = useState<CloudWorkspaceVersion[]>([])
 
   const refresh = useCallback(async () => {
     if (!neonClient) { setLoading(false); return }
@@ -125,6 +127,37 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     }
   }
 
+  async function toggleHistory(item: CloudWorkspaceSummary) {
+    if (historyId === item.id) { setHistoryId(null); setVersions([]); return }
+    setBusy(true)
+    setError(null)
+    try {
+      setVersions(await listCloudWorkspaceVersions(item.id))
+      setHistoryId(item.id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load version history.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function restoreVersion(item: CloudWorkspaceSummary, version: CloudWorkspaceVersion) {
+    if (busy || !window.confirm(`Restore “${item.name}” to the version from ${new Date(version.created_at).toLocaleString()}? The current version will be kept in history.`)) return
+    setBusy(true)
+    setError(null)
+    try {
+      await restoreCloudWorkspaceVersion(version.id, item.id)
+      setHistoryId(null)
+      setVersions([])
+      await refresh()
+      onOpen(item)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not restore this version.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function signOut() {
     if (!neonClient) return
     setBusy(true)
@@ -184,9 +217,21 @@ export default function CloudAccountPanel({ onOpen }: Props) {
                   ) : (
                     <>
                       <button type="button" disabled={busy} onClick={() => onOpen(item)} className="text-xs underline" style={{ color: 'var(--color-accent)' }}>Open</button>
+                      <button type="button" disabled={busy} onClick={() => void toggleHistory(item)} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>{historyId === item.id ? 'Hide history' : 'History'}</button>
                       <button type="button" disabled={busy} onClick={() => beginRename(item)} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Rename</button>
                       <button type="button" disabled={busy} onClick={() => void removeWorkspace(item)} className="text-xs underline" style={{ color: 'var(--color-error)' }}>Delete</button>
                     </>
+                  )}
+                  {historyId === item.id && (
+                    <div style={{ flex: '1 0 100%', borderTop: '1px solid var(--color-border)', paddingTop: 8, marginTop: 2 }}>
+                      <div style={{ fontSize: 11, fontWeight: 650, marginBottom: 6 }}>Recent versions</div>
+                      {versions.length ? versions.map(version => (
+                        <div key={version.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '5px 0', fontSize: 11 }}>
+                          <span>{new Date(version.created_at).toLocaleString()}</span>
+                          <button type="button" disabled={busy} onClick={() => void restoreVersion(item, version)} className="underline" style={{ color: 'var(--color-accent)' }}>Restore</button>
+                        </div>
+                      )) : <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>No previous versions yet. Versions are created when diagram content changes.</div>}
+                    </div>
                   )}
                 </div>
               ))}
