@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
-import { neonClient, listCloudWorkspaces, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
+import { useNavigate } from 'react-router-dom'
+import { neonClient, listCloudWorkspaces, setActiveCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
+import { createBlankWorkspace } from '@/lib/templates'
+import { useWorkspaceStore } from '@/store/workspace'
 
 interface Props {
   onOpen: (workspace: CloudWorkspaceSummary) => void
 }
 
 export default function CloudAccountPanel({ onOpen }: Props) {
+  const navigate = useNavigate()
   const [user, setUser] = useState<{ email?: string; name?: string } | null>(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -56,6 +60,18 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     }
   }
 
+  function createCloudWorkspace() {
+    const workspace = createBlankWorkspace()
+    workspace.name = 'Untitled workspace'
+    const id = crypto.randomUUID()
+    setActiveCloudWorkspace(id, workspace.name)
+    const store = useWorkspaceStore.getState()
+    store.loadWorkspace(workspace)
+    store.setActiveWorkspaceFilename(null)
+    const slug = workspace.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'workspace'
+    navigate(`/collection/cloud/${slug}`)
+  }
+
   async function signOut() {
     if (!neonClient) return
     setBusy(true)
@@ -86,9 +102,12 @@ export default function CloudAccountPanel({ onOpen }: Props) {
             </div>
             <button type="button" onClick={signOut} disabled={busy} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Sign out</button>
           </div>
-          <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 13 }}>Your cloud workspaces</strong>
-            <button type="button" onClick={() => void refresh()} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Refresh</button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <button type="button" onClick={() => void refresh()} className="text-xs underline" style={{ color: 'var(--color-text-muted)' }}>Refresh</button>
+              <button type="button" onClick={createCloudWorkspace} disabled={busy} style={{ border: 0, borderRadius: 8, padding: '7px 11px', background: 'var(--color-accent)', color: 'white', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>New cloud workspace</button>
+            </div>
           </div>
           {items.length ? (
             <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
