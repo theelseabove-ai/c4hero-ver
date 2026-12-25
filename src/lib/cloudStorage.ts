@@ -52,6 +52,18 @@ export function setActiveCloudWorkspace(id: string, name: string): void {
   try { localStorage.setItem(storageKey(name), id) } catch { /* storage may be unavailable */ }
 }
 
+function removeCloudWorkspaceIdMappings(id: string): void {
+  try {
+    const prefix = 'c4hero:cloud-workspace:'
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(prefix) && localStorage.getItem(key) === id) {
+        localStorage.removeItem(key)
+      }
+    }
+  } catch { /* storage may be unavailable */ }
+}
+
 function getCloudWorkspaceId(name: string): string {
   if (activeCloudWorkspace?.name === name) return activeCloudWorkspace.id
   try {
@@ -153,6 +165,7 @@ export async function renameCloudWorkspace(id: string, name: string): Promise<vo
     .update({ name: cleanName })
     .eq('id', id)
   if (error) throw error
+  removeCloudWorkspaceIdMappings(id)
   if (activeCloudWorkspace?.id === id) setActiveCloudWorkspace(id, cleanName)
 }
 
@@ -165,6 +178,7 @@ export async function deleteCloudWorkspace(id: string): Promise<void> {
     .delete()
     .eq('id', id)
   if (error) throw error
+  removeCloudWorkspaceIdMappings(id)
   if (activeCloudWorkspace?.id === id) activeCloudWorkspace = null
 }
 
