@@ -77,11 +77,12 @@ export default function CloudAccountPanel({ onOpen }: Props) {
     setBusy(true)
     setError(null)
     try {
-      if (!(await getCloudSession())) throw new Error('Your cloud session expired. Sign in again to create a workspace.')
+      const session = await getCloudSession()
+      if (!session) throw new Error('Your cloud session expired. Sign in again to create a workspace.')
       const workspace = createBlankWorkspace()
       workspace.name = 'Untitled workspace'
       const id = crypto.randomUUID()
-      setActiveCloudWorkspace(id, workspace.name)
+      setActiveCloudWorkspace(id, workspace.name, session.user.id)
       await saveWorkspaceToCloud(workspace)
       const store = useWorkspaceStore.getState()
       store.loadWorkspace(workspace)
