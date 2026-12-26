@@ -34,7 +34,7 @@ import {
 import { hasExampleLink, parseExampleLink, resolveExampleView, isUntouchedExample, fitZoomWhenReady, type ExampleLink } from './exampleLink'
 import type { FolderWorkspace } from './WelcomeLeaves'
 import CloudAccountPanel from '@/components/cloud/CloudAccountPanel'
-import { getCloudWorkspace, setActiveCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
+import { getCloudWorkspace, getCloudSession, setActiveCloudWorkspace, type CloudWorkspaceSummary } from '@/lib/cloudStorage'
 import StartupView from './StartupView'
 import CollectionView from './CollectionView'
 
@@ -589,8 +589,10 @@ export default function WelcomeScreen({ initialView }: { initialView?: 'startup'
         <CloudAccountPanel onOpen={(summary: CloudWorkspaceSummary) => {
           void (async () => {
             try {
+              const session = await getCloudSession()
+              if (!session) throw new Error('Your cloud session expired. Sign in again.')
               const record = await getCloudWorkspace(summary.id)
-              setActiveCloudWorkspace(record.id, record.name)
+              setActiveCloudWorkspace(record.id, record.name, session.user.id)
               const { workspace } = parseWorkspaceDocument({
                 content: record.dsl,
                 fallbackName: record.name,
