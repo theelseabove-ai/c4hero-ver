@@ -41,15 +41,15 @@ export interface CloudWorkspaceVersion {
   created_at: string
 }
 
-let activeCloudWorkspace: { id: string; name: string } | null = null
+let activeCloudWorkspace: { id: string; name: string; ownerId: string } | null = null
 
-function storageKey(name: string): string {
-  return `c4hero:cloud-workspace:${name.trim().toLowerCase()}`
+function storageKey(name: string, ownerId: string): string {
+  return `c4hero:cloud-workspace:${ownerId}:${name.trim().toLowerCase()}`
 }
 
-export function setActiveCloudWorkspace(id: string, name: string): void {
-  activeCloudWorkspace = { id, name }
-  try { localStorage.setItem(storageKey(name), id) } catch { /* storage may be unavailable */ }
+export function setActiveCloudWorkspace(id: string, name: string, ownerId: string): void {
+  activeCloudWorkspace = { id, name, ownerId }
+  try { localStorage.setItem(storageKey(name, ownerId), id) } catch { /* storage may be unavailable */ }
 }
 
 function removeCloudWorkspaceIdMappings(id: string): void {
@@ -64,14 +64,14 @@ function removeCloudWorkspaceIdMappings(id: string): void {
   } catch { /* storage may be unavailable */ }
 }
 
-function getCloudWorkspaceId(name: string): string {
-  if (activeCloudWorkspace?.name === name) return activeCloudWorkspace.id
+function getCloudWorkspaceId(name: string, ownerId: string): string {
+  if (activeCloudWorkspace?.ownerId === ownerId && activeCloudWorkspace.name === name) return activeCloudWorkspace.id
   try {
-    const saved = localStorage.getItem(storageKey(name))
+    const saved = localStorage.getItem(storageKey(name, ownerId))
     if (saved) return saved
   } catch { /* storage may be unavailable */ }
   const id = crypto.randomUUID()
-  setActiveCloudWorkspace(id, name)
+  setActiveCloudWorkspace(id, name, ownerId)
   return id
 }
 
@@ -166,7 +166,7 @@ export async function renameCloudWorkspace(id: string, name: string): Promise<vo
     .eq('id', id)
   if (error) throw error
   removeCloudWorkspaceIdMappings(id)
-  if (activeCloudWorkspace?.id === id) setActiveCloudWorkspace(id, cleanName)
+  if (activeCloudWorkspace?.id === id) setActiveCloudWorkspace(id, cleanName, activeCloudWorkspace.ownerId)
 }
 
 export async function deleteCloudWorkspace(id: string): Promise<void> {
@@ -193,11 +193,12 @@ export function saveWorkspaceToCloud(workspace: Workspace): Promise<void> {
     if (!signedIn) return
 
     const workspaceName = workspace.name?.trim() || 'Untitled workspace'
-    const id = getCloudWorkspaceId(workspaceName)
+    const ownerId = signedIn.user.id
+    const id = getCloudWorkspaceId(workspaceName, ownerId)
     // A cloud rename can happen while the canvas is still mounted. Keep the
     // renamed server-side label when this workspace's next debounced autosave
     // arrives with the older in-memory name.
-    const name = activeCloudWorkspace?.id === id ? activeCloudWorkspace.name : workspaceName
+    const name = activeCloudWorkspace?.id === id && activeCloudWorkspace.ownerId === ownerId ? activeCloudWorkspace.name : workspaceName
     const sidecar = extractSidecar(workspace) ?? { version: 1, views: {} }
     const { error } = await neonClient
       .from('c4hero_workspaces')
